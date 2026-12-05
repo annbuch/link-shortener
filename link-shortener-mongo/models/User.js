@@ -18,7 +18,6 @@ const userSchema = new mongoose.Schema(
       trim: true,
       maxlength: [100, 'name не длиннее 100 символов']
     },
-    // Вложенный документ (subdocument) без отдельной коллекции
     profile: {
       city: { type: String, default: 'Минск', trim: true },
       company: { type: String, default: '', trim: true },
@@ -44,7 +43,6 @@ const userSchema = new mongoose.Schema(
   }
 );
 
-// Индекс для ускорения поиска/проверки по email (уникальность задана в поле)
 userSchema.index({ 'profile.city': 1 });
 
 module.exports = mongoose.model('User', userSchema);

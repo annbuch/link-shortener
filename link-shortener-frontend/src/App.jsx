@@ -15,6 +15,7 @@ import { UndoToast } from './components/UndoToast/UndoToast'
 import { IconAlert, IconLink, IconPlus } from './components/Icons/Icons'
 import { useAuth } from './context/AuthContext'
 import { AuthPage } from './components/Auth/AuthPage'
+import { RealtimePanel } from './components/Realtime/RealtimePanel'
 import * as linksApi from './api/links'
 
 const PAGE_SIZE = 10
@@ -71,6 +72,8 @@ function App() {
   const [pendingDelete, setPendingDelete] = useState(null)
   const [lastDeleted, setLastDeleted] = useState(null)
   const [draft, setDraft] = useState(null)
+  const [view, setView] = useState('links')
+  const [guestName, setGuestName] = useState('')
 
   const editingLink = links.find((link) => link.id === editingId) || null
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
@@ -117,7 +120,6 @@ function App() {
       : `Click.me — ${pluralize(total || links.length, ['ссылка', 'ссылки', 'ссылок'])}`
   }, [links.length, loading, total])
 
-  // Сброс состояния при выходе из аккаунта
   useEffect(() => {
     if (authLoading || isAuthenticated) return
     setLinks([])
@@ -129,7 +131,6 @@ function App() {
 
   const debouncedQuery = useDebounce(query, 500)
 
-  // Загрузка первой страницы при входе в аккаунт и при изменении поискового запроса
   useEffect(() => {
     if (authLoading || !isAuthenticated) return
     fetchLinks(debouncedQuery, 1)
@@ -198,7 +199,6 @@ function App() {
       (link) => link.id !== exceptId && getLinkCode(link).toLowerCase() === alias.toLowerCase(),
     )
 
-  // Добавление: оптимистично вставляем элемент, при ошибке откатываем и возвращаем форму
   const handleCreate = async (values) => {
     if (!isAuthenticated) return
     const tempId = `tmp-${Date.now()}`
@@ -222,7 +222,7 @@ function App() {
         originalUrl: values.originalUrl,
         alias: values.alias || undefined,
       })
-      // По требованию: после создания перезагружаем первую страницу с текущим поиском
+
       await fetchLinks(debouncedQuery, 1)
     } catch (err) {
       setLinks((prev) => prev.filter((link) => link.id !== tempId))
@@ -235,7 +235,6 @@ function App() {
     }
   }
 
-  // Редактирование: оптимистично применяем значения, при ошибке откатываем
   const handleUpdate = async (id, values) => {
     if (!isAuthenticated) return
     const previous = links.find((link) => link.id === id)
@@ -281,7 +280,6 @@ function App() {
     setPendingDelete(null)
   }
 
-  // Удаление: оптимистично убираем элемент, при ошибке возвращаем на прежнее место
   const confirmDelete = async () => {
     if (!pendingDelete || !isAuthenticated) return
     const target = pendingDelete
@@ -310,8 +308,7 @@ function App() {
       setError(message)
     }
   }
-
-  // Отмена удаления: оптимистично возвращаем элемент и восстанавливаем его на сервере
+  
   const undoDelete = async () => {
     if (!lastDeleted || !isAuthenticated) return
     const { link, index } = lastDeleted
@@ -377,7 +374,18 @@ function App() {
   }
 
   if (!isAuthenticated) {
-    return <AuthPage />
+    if (guestName) {
+      return (
+        <div className={styles.app}>
+          <RealtimePanel guestName={guestName} onBack={() => setGuestName('')} />
+        </div>
+      )
+    }
+    return (
+      <AuthPage
+        onGuest={() => setGuestName(`Гость ${Date.now().toString().slice(-4)}`)}
+      />
+    )
   }
 
   return (
@@ -398,7 +406,10 @@ function App() {
         <div className={styles.tools}>
           {user?.email && <span className={styles.userEmail}>{user.email}</span>}
           <ThemeSwitcher theme={theme} onChange={setTheme} />
-          <Button onClick={logout}>Выйти</Button>
+          <Button variant="ghost" onClick={() => setView(view === 'realtime' ? 'links' : 'realtime')}>
+            {view === 'realtime' ? 'К ссылкам' : 'Real-time'}
+          </Button>
+          <Button onClick={() => { setView('links'); logout() }}>Выйти</Button>
           <Button variant="primary" onClick={openCreate} disabled={loading}>
             <IconPlus width={18} height={18} />
             Новая ссылка
@@ -415,7 +426,9 @@ function App() {
         </div>
       )}
 
-      {loading ? (
+      {view === 'realtime' ? (
+        <RealtimePanel links={links} user={user} onBack={() => setView('links')} />
+      ) : loading ? (
         <div className={styles.loading}>
           <div className={styles.spinner} />
           Загрузка данных…

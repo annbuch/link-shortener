@@ -3,11 +3,6 @@
 const dns = require('dns');
 const mongoose = require('mongoose');
 
-/**
- * Некоторые VPN/прокси оставляют Node DNS-сервером 127.0.0.1,
- * который не умеет отвечать на SRV-запросы MongoDB Atlas.
- * DNS_SERVERS в .env позволяет явно задать рабочие DNS.
- */
 function applyDnsServers() {
   const servers = String(process.env.DNS_SERVERS || '')
     .split(',')
@@ -20,10 +15,6 @@ function applyDnsServers() {
   }
 }
 
-/**
- * Подключение к MongoDB через Mongoose.
- * MONGO_URI берётся из .env (см. .env.example).
- */
 async function connectDB(uri = process.env.MONGO_URI) {
   if (!uri) {
     throw new Error(

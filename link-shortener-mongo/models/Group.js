@@ -42,7 +42,6 @@ const groupSchema = new mongoose.Schema(
   }
 );
 
-// Виртуальная связь: Group -> Link по Link.groupId (аналог hasMany в Sequelize)
 groupSchema.virtual('links', {
   ref: 'Link',
   localField: '_id',

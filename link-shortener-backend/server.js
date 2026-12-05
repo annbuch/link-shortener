@@ -1,6 +1,8 @@
 require('dotenv').config();
+const http = require('http');
 const express = require('express');
 const cors = require('cors');
+const { Server } = require('socket.io');
 const { sequelize } = require('./models');
 const authRoutes = require('./routes/auth');
 const userRoutes = require('./routes/users');
@@ -11,6 +13,8 @@ const analyticsRoutes = require('./routes/analytics');
 const redirectRoutes = require('./routes/redirect');
 const errorHandler = require('./middlewares/errorHandler');
 const { secretFromEnv } = require('./utils/tokenService');
+const { registerSockets } = require('./sockets/register');
+const { setIo } = require('./utils/realtime');
 
 const swaggerUi = require('swagger-ui-express');
 const swaggerSpec = require('./swagger');
@@ -31,7 +35,6 @@ app.use('/links', linkRoutes);
 app.use('/groups', groupRoutes);
 app.use('/analytics', analyticsRoutes);
 
-// API prefix for lab5
 app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/profile', profileRoutes);
@@ -49,6 +52,16 @@ app.use('/', redirectRoutes);
 
 app.use(errorHandler);
 
+const server = http.createServer(app);
+const io = new Server(server, {
+  cors: {
+    origin: process.env.CORS_ORIGIN || 'http://localhost:5173',
+    credentials: true
+  }
+});
+setIo(io);
+registerSockets(io);
+
 if (!secretFromEnv) {
   console.warn('ВНИМАНИЕ: JWT_SECRET не задан в .env — используется значение по умолчанию');
 }
@@ -56,7 +69,6 @@ if (!secretFromEnv) {
 sequelize.authenticate()
   .then(() => {
     console.log('PostgreSQL connected successfully');
-    // Схема изменяется только миграциями; sync() включается флагом DB_SYNC для отладки
     if (String(process.env.DB_SYNC).toLowerCase() === 'true') {
       console.log('DB_SYNC=true -> выполняю sequelize.sync()');
       return sequelize.sync();
@@ -64,8 +76,9 @@ sequelize.authenticate()
     return null;
   })
   .then(() => {
-    app.listen(PORT, () => {
+    server.listen(PORT, () => {
       console.log(`Server running on http://localhost:${PORT}`);
+      console.log('Socket.IO ready on the same port');
     });
   })
   .catch(err => {

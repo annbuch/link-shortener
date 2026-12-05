@@ -3,10 +3,6 @@
 const mongoose = require('mongoose');
 const { generateShortCode } = require('../utils/shortCode');
 
-/**
- * Вложенный документ клика. Хранится прямо в массиве `Link.clicks`,
- * а не в отдельной коллекции, как таблица `clicks` в PostgreSQL.
- */
 const clickSchema = new mongoose.Schema(
   {
     ip: { type: String, default: '' },
@@ -103,7 +99,6 @@ const linkSchema = new mongoose.Schema(
       default: 0,
       min: 0
     },
-    // Главная демонстрация документной модели: массив вложенных документов
     clicks: {
       type: [clickSchema],
       default: []
@@ -124,7 +119,6 @@ const linkSchema = new mongoose.Schema(
   }
 );
 
-// Дополнительные индексы (уникальные для shortCode/alias уже заданы в полях)
 linkSchema.index({ tags: 1 });
 linkSchema.index({ 'clicks.location.country': 1 });
 linkSchema.index({ ownerId: 1, createdAt: -1 });
@@ -133,20 +127,17 @@ linkSchema.virtual('isExpired').get(function isExpired() {
   return Boolean(this.expiresAt && this.expiresAt.getTime() < Date.now());
 });
 
-/** Виртуальное поле с готовым коротким URL (BASE_URL из .env). */
 linkSchema.virtual('shortUrl').get(function shortUrl() {
   const base = process.env.BASE_URL || 'http://localhost:3001';
   return `${base.replace(/\/$/, '')}/${this.alias || this.shortCode}`;
 });
 
-/** Генерирует shortCode, если он не передан явно. */
 linkSchema.pre('validate', function preValidate() {
   if (!this.shortCode) {
     this.shortCode = generateShortCode();
   }
 });
 
-/** Instance method: добавить клик во вложенный массив. */
 linkSchema.methods.registerClick = async function registerClick(payload = {}) {
   this.clicks.push(payload);
   this.clickCount = this.clicks.length;
@@ -158,7 +149,6 @@ linkSchema.methods.registerClick = async function registerClick(payload = {}) {
   return this.save();
 };
 
-/** Проверка доступности ссылки для редиректа (срок, лимит, статус). */
 linkSchema.methods.checkAvailability = function checkAvailability() {
   if (this.status === 'disabled') {
     return { ok: false, status: 410, message: 'Ссылка отключена' };
@@ -172,12 +162,10 @@ linkSchema.methods.checkAvailability = function checkAvailability() {
   return { ok: true };
 };
 
-/** Static method: поиск по тегу (поле-массив содержит значение). */
 linkSchema.statics.findByTag = function findByTag(tag) {
   return this.find({ tags: String(tag).toLowerCase() }).sort({ createdAt: -1 });
 };
 
-/** Static method: найти ссылку по shortCode или alias. */
 linkSchema.statics.findByCode = function findByCode(code) {
   const normalized = String(code).toLowerCase();
   return this.findOne({ $or: [{ shortCode: normalized }, { alias: normalized }] });

@@ -4,7 +4,7 @@ import styles from './AuthPage.module.css';
 import { Button } from '../Button/Button';
 import { IconLink } from '../Icons/Icons';
 
-export function AuthPage() {
+export function AuthPage({ onGuest }) {
   const { login, register } = useAuth();
   const [mode, setMode] = useState('login');
   const [email, setEmail] = useState('');
@@ -44,7 +44,7 @@ export function AuthPage() {
 
         <div className={styles.tabs}>
           <button className={mode === 'login' ? styles.tabActive : styles.tab} onClick={() => setMode('login')}>Вход</button>
-          <button className={mode === 'register' ? styles.tabActive : styles.tab} onClick={() => setMode('register')}>Регистрация</button>
+          <button className={mode === 'register' ? styles.tabActiveRegister : styles.tab} onClick={() => setMode('register')}>Регистрация</button>
         </div>
 
         <form className={styles.form} onSubmit={handleSubmit}>
@@ -69,6 +69,14 @@ export function AuthPage() {
             {loading ? 'Загрузка...' : mode === 'login' ? 'Войти' : 'Зарегистрироваться'}
           </Button>
         </form>
+
+        {onGuest && (
+          <div className={styles.guest}>
+            <Button variant="ghost" onClick={onGuest}>
+              Гостевой режим
+            </Button>
+          </div>
+        )}
       </div>
     </div>
   );

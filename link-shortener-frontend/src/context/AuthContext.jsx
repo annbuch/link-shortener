@@ -1,12 +1,18 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import * as authApi from '../api/auth';
+import {
+  getAccessToken,
+  getRefreshToken,
+  saveTokens,
+  clearTokens,
+} from '../utils/authStorage';
 
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
-  const [token, setToken] = useState(() => localStorage.getItem('token'));
-  const [refreshToken, setRefreshToken] = useState(() => localStorage.getItem('refreshToken'));
+  const [token, setToken] = useState(() => getAccessToken());
+  const [refreshToken, setRefreshToken] = useState(() => getRefreshToken());
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -21,25 +27,21 @@ export function AuthProvider({ children }) {
               const r = await authApi.refresh(refreshToken);
               const newToken = r.data.token || r.data.accessToken;
               const newRefresh = r.data.refreshToken;
-              if (newToken) {
-                localStorage.setItem('token', newToken);
-                setToken(newToken);
-              }
-              if (newRefresh) {
-                localStorage.setItem('refreshToken', newRefresh);
-                setRefreshToken(newRefresh);
+              if (newToken || newRefresh) {
+                saveTokens({ token: newToken, refreshToken: newRefresh });
+                if (newToken) setToken(newToken);
+                if (newRefresh) setRefreshToken(newRefresh);
               }
               const res = await authApi.getProfile();
               setUser(res.data);
             } catch {
-              localStorage.removeItem('token');
-              localStorage.removeItem('refreshToken');
+              clearTokens();
               setToken(null);
               setRefreshToken(null);
               setUser(null);
             }
           } else {
-            localStorage.removeItem('token');
+            clearTokens();
             setToken(null);
             setUser(null);
           }
@@ -48,21 +50,16 @@ export function AuthProvider({ children }) {
       setLoading(false);
     };
     init();
-    // Инициализация сессии выполняется один раз при монтировании провайдера
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const login = async (email, password) => {
     const res = await authApi.login({ email, password });
     const t = res.data.token || res.data.accessToken;
     const rt = res.data.refreshToken;
-    if (t) {
-      localStorage.setItem('token', t);
-      setToken(t);
-    }
-    if (rt) {
-      localStorage.setItem('refreshToken', rt);
-      setRefreshToken(rt);
+    if (t || rt) {
+      saveTokens({ token: t, refreshToken: rt });
+      if (t) setToken(t);
+      if (rt) setRefreshToken(rt);
     }
     if (res.data.user) {
       setUser(res.data.user);
@@ -79,13 +76,10 @@ export function AuthProvider({ children }) {
     const res = await authApi.register({ email, password, name });
     const t = res.data.token || res.data.accessToken;
     const rt = res.data.refreshToken;
-    if (t) {
-      localStorage.setItem('token', t);
-      setToken(t);
-    }
-    if (rt) {
-      localStorage.setItem('refreshToken', rt);
-      setRefreshToken(rt);
+    if (t || rt) {
+      saveTokens({ token: t, refreshToken: rt });
+      if (t) setToken(t);
+      if (rt) setRefreshToken(rt);
     }
     if (res.data.user) {
       setUser(res.data.user);
@@ -104,8 +98,7 @@ export function AuthProvider({ children }) {
         await authApi.logout(refreshToken);
       }
     } catch {}
-    localStorage.removeItem('token');
-    localStorage.removeItem('refreshToken');
+    clearTokens();
     setToken(null);
     setRefreshToken(null);
     setUser(null);

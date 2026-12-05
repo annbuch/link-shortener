@@ -37,7 +37,6 @@ app.use('/api/links', linkRoutes);
 app.use('/api/groups', groupRoutes);
 app.use('/api/users', userRoutes);
 
-// Редирект по короткому коду должен идти до общего 404
 app.use('/', redirectRoutes);
 
 app.use((req, res) => {

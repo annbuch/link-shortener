@@ -1,4 +1,5 @@
 const { Link, Click } = require('../models');
+const { emitClick } = require('../utils/realtime');
 
 // GET /:shortCode - редирект
 /**
@@ -79,7 +80,10 @@ exports.redirect = async (req, res, next) => {
     const location = { country: 'BY', city: 'Minsk' };
 
     await Click.create({ linkId: link.id, ip, userAgent, referer, location, timestamp: Date.now() });
-    await link.update({ clicks: link.clicks + 1 });
+    const totalClicks = link.clicks + 1;
+    await link.update({ clicks: totalClicks });
+
+    emitClick({ shortCode, linkId: link.id, totalClicks, referer, location, userAgent });
     res.redirect(302, link.originalUrl);
   } catch (err) {
     next(err);
