@@ -28,6 +28,23 @@ app.use(cors({
 }));
 app.use(express.json());
 
+app.get('/health', async (req, res) => {
+  try {
+    await sequelize.authenticate();
+
+    res.status(200).json({
+      status: 'ok',
+      service: 'Click.me Backend',
+      database: 'connected'
+    });
+  } catch (error) {
+    res.status(503).json({
+      status: 'error',
+      database: 'disconnected'
+    });
+  }
+});
+
 app.use('/auth', authRoutes);
 app.use('/users', userRoutes);
 app.use('/profile', profileRoutes);
