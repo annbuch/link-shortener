@@ -1,28 +1,67 @@
+'use strict';
+
 const jwt = require('jsonwebtoken');
-const userModel = require('../models/userModel');
+const { User } = require('../models');
+const { verifyAccessToken, extractBearerToken } = require('../utils/tokenService');
+const { ApiError } = require('../utils/errors');
+const { asyncHandler } = require('../utils/asyncHandler');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'hsbcIIWUQie99iejFSj';
-
-const authenticate = (req, res, next) => {
-  const authHeader = req.headers.authorization;
-  if (!authHeader) {
-    return res.status(401).json({ error: 'Требуется авторизация' });
+const attachUser = async (req, decoded) => {
+  const user = await User.findByPk(decoded.id);
+  if (!user) {
+    throw ApiError.unauthorized('Пользователь не найден', 'USER_NOT_FOUND');
   }
-  const token = authHeader.split(' ')[1];
-  if (!token) {
-    return res.status(401).json({ error: 'Неверный формат токена' });
+  if (user.status === 'blocked') {
+    throw ApiError.forbidden('Аккаунт заблокирован. Обратитесь в поддержку.', 'ACCOUNT_BLOCKED');
   }
-  try {
-    const decoded = jwt.verify(token, JWT_SECRET);
-    const user = userModel.getById(decoded.userId);
-    if (!user) {
-      return res.status(401).json({ error: 'Пользователь не найден' });
-    }
-    req.user = user;
-    next();
-  } catch (err) {
-    return res.status(401).json({ error: 'Недействительный или истекший токен' });
-  }
+  req.user = user;
+  req.auth = decoded;
+  return user;
 };
 
-module.exports = { authenticate };
+const authenticate = asyncHandler(async (req, res, next) => {
+  const { token, error } = extractBearerToken(req);
+  if (!token) {
+    throw ApiError.unauthorized(error || 'Требуется авторизация');
+  }
+  let decoded;
+  try {
+    decoded = verifyAccessToken(token);
+  } catch (err) {
+    if (err instanceof jwt.TokenExpiredError) {
+      throw ApiError.unauthorized('Срок действия токена истёк, обновите токен', 'TOKEN_EXPIRED');
+    }
+    throw ApiError.unauthorized('Недействительный токен', 'INVALID_TOKEN');
+  }
+  if (decoded.type !== 'access') {
+    throw ApiError.unauthorized('Ожидается access-токен', 'INVALID_TOKEN_TYPE');
+  }
+  await attachUser(req, decoded);
+  next();
+});
+
+const optionalAuth = asyncHandler(async (req, res, next) => {
+  const { token } = extractBearerToken(req);
+  if (!token) return next();
+  try {
+    const decoded = verifyAccessToken(token);
+    if (decoded.type === 'access') {
+      await attachUser(req, decoded);
+    }
+  } catch (error) {
+    if (error instanceof ApiError && error.code === 'ACCOUNT_BLOCKED') {
+      return next(error);
+    }
+  }
+  next();
+});
+
+const requireAdmin = (req, res, next) => {
+  if (!req.user) return next(ApiError.unauthorized());
+  if (req.user.role !== 'admin') {
+    return next(ApiError.forbidden('Доступ разрешён только администраторам', 'ADMIN_ONLY'));
+  }
+  next();
+};
+
+module.exports = { authenticate, optionalAuth, requireAdmin };

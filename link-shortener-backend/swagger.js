@@ -1,342 +1,947 @@
-const swaggerJsdoc = require('swagger-jsdoc');
+'use strict';
 
-const options = {
-  definition: {
-    openapi: '3.0.0',
-    info: {
-      title: 'Click.me - Сервис сокращения ссылок с аналитикой',
-      version: '1.0.0',
-      description: `
-        REST API для управления короткими ссылками, группами, аналитикой и пользователями.
-        
-        Основные возможности:
-        - Аутентификация (JWT)
-        - Управление ссылками (CRUD, корзина, активация/деактивация)
-        - Группы и категории
-        - Детальная аналитика переходов
-        - Профиль пользователя и настройки
-        - Экспорт данных
-      `
+const errorResponse = (description) => ({
+  description,
+  content: {
+    'application/json': {
+      schema: { $ref: '#/components/schemas/Error' }
+    }
+  }
+});
+
+const jsonBody = (schema) => ({
+  required: true,
+  content: { 'application/json': { schema } }
+});
+
+const okJson = (schema, description = 'Успешный ответ') => ({
+  description,
+  content: { 'application/json': { schema } }
+});
+
+module.exports = {
+  openapi: '3.0.3',
+  info: {
+    title: 'Click.me API',
+    version: '2.0.0',
+    description: 'Сервис сокращения ссылок с аналитикой, группами, поддержкой и администрированием.'
+  },
+  servers: [{ url: '/api', description: 'Основной API' }],
+  tags: [
+    { name: 'Auth' },
+    { name: 'Users' },
+    { name: 'Links' },
+    { name: 'Groups' },
+    { name: 'Analytics' },
+    { name: 'Support' },
+    { name: 'Notifications' },
+    { name: 'Admin' },
+    { name: 'Public' },
+    { name: 'Redirect' }
+  ],
+  components: {
+    securitySchemes: {
+      bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' }
     },
-    servers: [
-      {
-        url: 'http://localhost:3000',
-        description: 'Сервер разработки'
-      }
-    ],
-    components: {
-      securitySchemes: {
-        bearerAuth: {
-          type: 'http',
-          scheme: 'bearer',
-          bearerFormat: 'JWT',
-          description: 'JWT-токен, полученный при авторизации'
+    schemas: {
+      Error: {
+        type: 'object',
+        properties: {
+          error: { type: 'string' },
+          code: { type: 'string' },
+          details: { type: 'array', items: { type: 'object' } }
         }
       },
-      schemas: {
-
-        ErrorResponse: {
-          type: 'object',
-          properties: {
-            error: {
-              type: 'string',
-              example: 'Сообщение об ошибке'
+      User: {
+        type: 'object',
+        properties: {
+          id: { type: 'integer' },
+          email: { type: 'string', format: 'email' },
+          name: { type: 'string' },
+          role: { type: 'string', enum: ['user', 'admin'] },
+          status: { type: 'string', enum: ['active', 'blocked'] },
+          avatarUrl: { type: 'string', nullable: true },
+          isVerified: { type: 'boolean' },
+          lastLoginAt: { type: 'integer', nullable: true },
+          settings: { type: 'object' },
+          createdAt: { type: 'string', format: 'date-time' }
+        }
+      },
+      AuthResponse: {
+        type: 'object',
+        properties: {
+          token: { type: 'string' },
+          refreshToken: { type: 'string' },
+          expiresIn: { type: 'string' },
+          user: { $ref: '#/components/schemas/User' }
+        }
+      },
+      Link: {
+        type: 'object',
+        properties: {
+          id: { type: 'integer' },
+          title: { type: 'string', nullable: true },
+          originalUrl: { type: 'string' },
+          shortCode: { type: 'string' },
+          shortUrl: { type: 'string' },
+          alias: { type: 'string', nullable: true },
+          status: { type: 'string', enum: ['active', 'inactive', 'expired', 'exhausted', 'deleted'] },
+          isActive: { type: 'boolean' },
+          isFavorite: { type: 'boolean' },
+          hasPassword: { type: 'boolean' },
+          clicks: { type: 'integer' },
+          maxClicks: { type: 'integer', nullable: true },
+          expiresAt: { type: 'integer', nullable: true },
+          tags: { type: 'array', items: { type: 'string' } },
+          lastAccessedAt: { type: 'integer', nullable: true },
+          groupId: { type: 'integer', nullable: true },
+          group: { type: 'object', nullable: true },
+          createdAt: { type: 'string', format: 'date-time' }
+        }
+      },
+      LinkInput: {
+        type: 'object',
+        required: ['originalUrl'],
+        properties: {
+          originalUrl: { type: 'string' },
+          title: { type: 'string', nullable: true },
+          alias: { type: 'string', nullable: true },
+          groupId: { type: 'integer', nullable: true },
+          expiresAt: { type: 'string', nullable: true },
+          password: { type: 'string', nullable: true },
+          maxClicks: { type: 'integer', nullable: true },
+          tags: { type: 'array', items: { type: 'string' } },
+          utmParams: { type: 'object', nullable: true },
+          isActive: { type: 'boolean' },
+          isFavorite: { type: 'boolean' }
+        }
+      },
+      Group: {
+        type: 'object',
+        properties: {
+          id: { type: 'integer' },
+          name: { type: 'string' },
+          description: { type: 'string' },
+          color: { type: 'string', nullable: true },
+          linksCount: { type: 'integer' },
+          createdAt: { type: 'string', format: 'date-time' }
+        }
+      },
+      Click: {
+        type: 'object',
+        properties: {
+          id: { type: 'integer' },
+          ip: { type: 'string', nullable: true },
+          referer: { type: 'string', nullable: true },
+          location: {
+            type: 'object',
+            properties: {
+              country: { type: 'string', nullable: true },
+              countryName: { type: 'string', nullable: true },
+              city: { type: 'string', nullable: true }
             }
-          }
-        },
-        SuccessMessage: {
-          type: 'object',
-          properties: {
-            message: {
-              type: 'string',
-              example: 'Операция выполнена успешно'
-            }
-          }
-        },
-
-        User: {
-          type: 'object',
-          properties: {
-            id: { type: 'integer', example: 1 },
-            email: { type: 'string', example: 'user@example.com' },
-            name: { type: 'string', example: 'Иван Иванов' },
-            settings: {
-              type: 'object',
-              properties: {
-                language: { type: 'string', enum: ['ru', 'en'], example: 'ru' },
-                timezone: { type: 'string', example: 'Europe/Minsk' },
-                notifications: { type: 'boolean', example: true }
-              }
-            },
-            createdAt: { type: 'integer', example: 1640995200000 }
-          }
-        },
-        RegisterRequest: {
-          type: 'object',
-          required: ['email', 'password', 'name'],
-          properties: {
-            email: { type: 'string', format: 'email', example: 'user@example.com' },
-            password: { type: 'string', format: 'password', minLength: 6, example: 'password123' },
-            name: { type: 'string', example: 'Иван Иванов' }
-          }
-        },
-        LoginRequest: {
+          },
+          device: { type: 'string', nullable: true },
+          browser: { type: 'string', nullable: true },
+          os: { type: 'string', nullable: true },
+          timestamp: { type: 'integer' }
+        }
+      },
+      SupportMessage: {
+        type: 'object',
+        properties: {
+          id: { type: 'integer' },
+          ticketId: { type: 'integer' },
+          body: { type: 'string' },
+          senderRole: { type: 'string', enum: ['user', 'admin', 'system'] },
+          sender: { type: 'object', nullable: true },
+          readAt: { type: 'integer', nullable: true },
+          createdAt: { type: 'string', format: 'date-time' }
+        }
+      },
+      SupportTicket: {
+        type: 'object',
+        properties: {
+          id: { type: 'integer' },
+          subject: { type: 'string' },
+          status: { type: 'string', enum: ['open', 'pending', 'resolved', 'closed'] },
+          priority: { type: 'string', enum: ['low', 'normal', 'high'] },
+          lastMessageAt: { type: 'integer', nullable: true },
+          unreadCount: { type: 'integer' },
+          user: { type: 'object', nullable: true },
+          assignedAdmin: { type: 'object', nullable: true },
+          lastMessage: { $ref: '#/components/schemas/SupportMessage' },
+          createdAt: { type: 'string', format: 'date-time' }
+        }
+      },
+      Notification: {
+        type: 'object',
+        properties: {
+          id: { type: 'integer' },
+          type: { type: 'string' },
+          title: { type: 'string' },
+          body: { type: 'string', nullable: true },
+          link: { type: 'string', nullable: true },
+          isRead: { type: 'boolean' },
+          createdAt: { type: 'string', format: 'date-time' }
+        }
+      },
+      Pagination: {
+        type: 'object',
+        properties: {
+          total: { type: 'integer' },
+          page: { type: 'integer' },
+          limit: { type: 'integer' },
+          totalPages: { type: 'integer' }
+        }
+      }
+    }
+  },
+  security: [{ bearerAuth: [] }],
+  paths: {
+    '/auth/register': {
+      post: {
+        tags: ['Auth'],
+        summary: 'Регистрация',
+        security: [],
+        requestBody: jsonBody({
           type: 'object',
           required: ['email', 'password'],
           properties: {
-            email: { type: 'string', format: 'email', example: 'user@example.com' },
-            password: { type: 'string', format: 'password', example: 'password123' }
+            email: { type: 'string', format: 'email' },
+            password: { type: 'string', minLength: 8 },
+            name: { type: 'string' }
           }
-        },
-        LoginResponse: {
-          type: 'object',
-          properties: {
-            token: { type: 'string', example: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...' },
-            user: { $ref: '#/components/schemas/User' }
-          }
-        },
-        UpdateProfileRequest: {
-          type: 'object',
-          required: ['name'],
-          properties: {
-            name: { type: 'string', example: 'Новое имя' }
-          }
-        },
-        ChangePasswordRequest: {
-          type: 'object',
-          required: ['oldPassword', 'newPassword'],
-          properties: {
-            oldPassword: { type: 'string', format: 'password', example: 'old123' },
-            newPassword: { type: 'string', format: 'password', minLength: 6, example: 'new123' }
-          }
-        },
-        UpdateSettingsRequest: {
-          type: 'object',
-          properties: {
-            language: { type: 'string', enum: ['ru', 'en'], example: 'en' },
-            timezone: { type: 'string', example: 'Europe/Moscow' },
-            notifications: { type: 'boolean', example: false }
-          }
-        },
-
-        Link: {
-          type: 'object',
-          properties: {
-            id: { type: 'integer', example: 1 },
-            userId: { type: 'integer', example: 1 },
-            originalUrl: { type: 'string', example: 'https://example.com' },
-            shortCode: { type: 'string', example: 'abc123' },
-            alias: { type: 'string', nullable: true, example: 'my-link' },
-            expiresAt: { type: 'integer', nullable: true, example: 1735689600000 },
-            password: { type: 'string', nullable: true, example: null },
-            groupId: { type: 'integer', nullable: true, example: 1 },
-            utmParams: { type: 'object', nullable: true, example: { source: 'facebook', medium: 'social' } },
-            clicks: { type: 'integer', example: 42 },
-            isActive: { type: 'boolean', example: true },
-            createdAt: { type: 'integer', example: 1640995200000 },
-            deletedAt: { type: 'integer', nullable: true, example: null }
-          }
-        },
-        CreateLinkRequest: {
-          type: 'object',
-          required: ['originalUrl'],
-          properties: {
-            originalUrl: { type: 'string', example: 'https://example.com' },
-            alias: { type: 'string', example: 'my-link' },
-            expiresAt: { type: 'string', format: 'date-time', example: '2025-12-31T23:59:59Z' },
-            password: { type: 'string', example: 'secret123' },
-            groupId: { type: 'integer', example: 1 },
-            utmParams: { 
-              type: 'object', 
-              example: { source: 'facebook', medium: 'social', campaign: 'sale' }
-            },
-            algorithm: { type: 'string', enum: ['random', 'base64'], example: 'random' }
-          }
-        },
-        UpdateLinkRequest: {
-          type: 'object',
-          properties: {
-            originalUrl: { type: 'string', example: 'https://new-example.com' },
-            alias: { type: 'string', example: 'new-alias' },
-            expiresAt: { type: 'string', format: 'date-time', example: '2026-01-01T00:00:00Z' },
-            password: { type: 'string', nullable: true, example: null },
-            groupId: { type: 'integer', nullable: true, example: 2 },
-            isActive: { type: 'boolean', example: true }
-          }
-        },
-        LinksListResponse: {
-          type: 'object',
-          properties: {
-            data: {
-              type: 'array',
-              items: { $ref: '#/components/schemas/Link' }
-            },
-            total: { type: 'integer', example: 100 },
-            page: { type: 'integer', example: 1 },
-            limit: { type: 'integer', example: 20 },
-            totalPages: { type: 'integer', example: 5 }
-          }
-        },
-
-        Group: {
-          type: 'object',
-          properties: {
-            id: { type: 'integer', example: 1 },
-            userId: { type: 'integer', example: 1 },
-            name: { type: 'string', example: 'Маркетинг' },
-            description: { type: 'string', example: 'Ссылки для рекламных кампаний' },
-            createdAt: { type: 'integer', example: 1640995200000 }
-          }
-        },
-        CreateGroupRequest: {
-          type: 'object',
-          required: ['name'],
-          properties: {
-            name: { type: 'string', example: 'Маркетинг' },
-            description: { type: 'string', example: 'Ссылки для рекламных кампаний' }
-          }
-        },
-        UpdateGroupRequest: {
-          type: 'object',
-          properties: {
-            name: { type: 'string', example: 'Новое название' },
-            description: { type: 'string', example: 'Новое описание' }
-          }
-        },
-        GroupWithLinks: {
-          allOf: [
-            { $ref: '#/components/schemas/Group' },
-            {
-              type: 'object',
-              properties: {
-                links: {
-                  type: 'array',
-                  items: { $ref: '#/components/schemas/Link' }
-                }
-              }
-            }
-          ]
-        },
-
-        AnalyticsSummary: {
-          type: 'object',
-          properties: {
-            link: { type: 'string', example: 'abc123' },
-            totalClicks: { type: 'integer', example: 100 },
-            uniqueVisitors: { type: 'integer', example: 75 },
-            daily: {
-              type: 'object',
-              additionalProperties: { type: 'integer' },
-              example: { '2024-01-01': 10, '2024-01-02': 15 }
-            },
-            geo: {
-              type: 'object',
-              additionalProperties: { type: 'integer' },
-              example: { 'BY': 30, 'RU': 25, 'US': 20 }
-            },
-            devices: {
-              type: 'object',
-              additionalProperties: { type: 'integer' },
-              example: { 'Desktop': 40, 'Mobile': 50, 'Tablet': 10 }
-            },
-            referrers: {
-              type: 'object',
-              additionalProperties: { type: 'integer' },
-              example: { 'direct': 30, 'google.com': 25, 'facebook.com': 20 }
-            }
-          }
-        },
-        OverviewStats: {
-          type: 'object',
-          properties: {
-            totalLinks: { type: 'integer', example: 50 },
-            activeLinks: { type: 'integer', example: 35 },
-            totalClicks: { type: 'integer', example: 1000 },
-            mostPopular: {
-              type: 'object',
-              properties: {
-                shortCode: { type: 'string', example: 'abc123' },
-                clicks: { type: 'integer', example: 200 }
-              }
-            }
-          }
-        },
-        Click: {
-          type: 'object',
-          properties: {
-            id: { type: 'integer', example: 1 },
-            linkId: { type: 'integer', example: 1 },
-            ip: { type: 'string', example: '192.168.1.1' },
-            userAgent: { type: 'string', example: 'Mozilla/5.0 ...' },
-            referer: { type: 'string', example: 'https://google.com' },
-            location: {
-              type: 'object',
-              properties: {
-                country: { type: 'string', example: 'BY' },
-                city: { type: 'string', example: 'Minsk' }
-              }
-            },
-            timestamp: { type: 'integer', example: 1640995200000 }
-          }
-        },
-        ClicksListResponse: {
-          type: 'object',
-          properties: {
-            data: {
-              type: 'array',
-              items: { $ref: '#/components/schemas/Click' }
-            },
-            total: { type: 'integer', example: 100 },
-            page: { type: 'integer', example: 1 },
-            limit: { type: 'integer', example: 20 },
-            totalPages: { type: 'integer', example: 5 }
-          }
-        },
-
-        // ---------- QR И ПРЕВЬЮ ----------
-        QRResponse: {
-          type: 'object',
-          properties: {
-            message: { type: 'string', example: 'QR-код будет сгенерирован' },
-            url: { type: 'string', example: 'https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=abc123' }
-          }
-        },
-        PreviewResponse: {
-          type: 'object',
-          properties: {
-            title: { type: 'string', example: 'Заголовок страницы' },
-            description: { type: 'string', example: 'Описание страницы' },
-            image: { type: 'string', example: 'https://example.com/image.jpg' }
-          }
-        },
-
-        VerifyPasswordRequest: {
-          type: 'object',
-          required: ['password'],
-          properties: {
-            password: { type: 'string', example: 'secret123' }
-          }
-        },
-        VerifyPasswordResponse: {
-          type: 'object',
-          properties: {
-            message: { type: 'string', example: 'Пароль верен' },
-            redirectUrl: { type: 'string', example: 'https://example.com' }
-          }
+        }),
+        responses: {
+          201: okJson({ $ref: '#/components/schemas/AuthResponse' }),
+          409: errorResponse('Email занят')
         }
       }
     },
-    tags: [
-      { name: 'Auth', description: 'Аутентификация и управление токенами' },
-      { name: 'Users', description: 'Профиль и настройки пользователя' },
-      { name: 'Links', description: 'Управление ссылками' },
-      { name: 'Groups', description: 'Группы для организации ссылок' },
-      { name: 'Analytics', description: 'Статистика и аналитика переходов' },
-      { name: 'Redirect', description: 'Публичные эндпоинты для перехода по ссылкам' }
-    ]
-  },
-  apis: ['./routes/*.js', './controllers/*.js'] 
+    '/auth/login': {
+      post: {
+        tags: ['Auth'],
+        summary: 'Вход',
+        security: [],
+        requestBody: jsonBody({
+          type: 'object',
+          required: ['email', 'password'],
+          properties: {
+            email: { type: 'string', format: 'email' },
+            password: { type: 'string' }
+          }
+        }),
+        responses: {
+          200: okJson({ $ref: '#/components/schemas/AuthResponse' }),
+          401: errorResponse('Неверные данные')
+        }
+      }
+    },
+    '/auth/refresh': {
+      post: {
+        tags: ['Auth'],
+        summary: 'Обновление пары токенов',
+        security: [],
+        requestBody: jsonBody({
+          type: 'object',
+          required: ['refreshToken'],
+          properties: { refreshToken: { type: 'string' } }
+        }),
+        responses: {
+          200: okJson({ $ref: '#/components/schemas/AuthResponse' }),
+          401: errorResponse('Refresh-токен отозван')
+        }
+      }
+    },
+    '/auth/logout': {
+      post: {
+        tags: ['Auth'],
+        summary: 'Выход',
+        security: [],
+        requestBody: jsonBody({
+          type: 'object',
+          properties: { refreshToken: { type: 'string' } }
+        }),
+        responses: { 200: okJson({ type: 'object' }) }
+      }
+    },
+    '/auth/forgot-password': {
+      post: {
+        tags: ['Auth'],
+        summary: 'Запрос восстановления пароля',
+        security: [],
+        requestBody: jsonBody({
+          type: 'object',
+          required: ['email'],
+          properties: { email: { type: 'string', format: 'email' } }
+        }),
+        responses: { 200: okJson({ type: 'object' }) }
+      }
+    },
+    '/auth/reset-password': {
+      post: {
+        tags: ['Auth'],
+        summary: 'Сброс пароля по токену',
+        security: [],
+        requestBody: jsonBody({
+          type: 'object',
+          required: ['token', 'newPassword'],
+          properties: {
+            token: { type: 'string' },
+            newPassword: { type: 'string', minLength: 8 }
+          }
+        }),
+        responses: { 200: okJson({ type: 'object' }) }
+      }
+    },
+    '/users/me': {
+      get: {
+        tags: ['Users'],
+        summary: 'Профиль текущего пользователя',
+        responses: { 200: okJson({ $ref: '#/components/schemas/User' }) }
+      },
+      put: {
+        tags: ['Users'],
+        summary: 'Изменение профиля',
+        requestBody: jsonBody({
+          type: 'object',
+          properties: {
+            name: { type: 'string' },
+            email: { type: 'string', format: 'email' },
+            avatarUrl: { type: 'string', nullable: true }
+          }
+        }),
+        responses: { 200: okJson({ $ref: '#/components/schemas/User' }) }
+      },
+      delete: {
+        tags: ['Users'],
+        summary: 'Удаление аккаунта',
+        requestBody: jsonBody({
+          type: 'object',
+          required: ['password'],
+          properties: { password: { type: 'string' } }
+        }),
+        responses: { 200: okJson({ type: 'object' }) }
+      }
+    },
+    '/users/me/password': {
+      put: {
+        tags: ['Users'],
+        summary: 'Смена пароля',
+        requestBody: jsonBody({
+          type: 'object',
+          required: ['currentPassword', 'newPassword'],
+          properties: {
+            currentPassword: { type: 'string' },
+            newPassword: { type: 'string', minLength: 8 }
+          }
+        }),
+        responses: { 200: okJson({ type: 'object' }) }
+      }
+    },
+    '/users/me/settings': {
+      get: {
+        tags: ['Users'],
+        summary: 'Настройки',
+        responses: { 200: okJson({ type: 'object' }) }
+      },
+      put: {
+        tags: ['Users'],
+        summary: 'Обновление настроек',
+        requestBody: jsonBody({
+          type: 'object',
+          properties: {
+            language: { type: 'string', enum: ['ru', 'en'] },
+            timezone: { type: 'string' },
+            notifications: { type: 'boolean' }
+          }
+        }),
+        responses: { 200: okJson({ $ref: '#/components/schemas/User' }) }
+      }
+    },
+    '/users/me/stats': {
+      get: {
+        tags: ['Users'],
+        summary: 'Статистика аккаунта',
+        responses: { 200: okJson({ type: 'object' }) }
+      }
+    },
+    '/links': {
+      get: {
+        tags: ['Links'],
+        summary: 'Список ссылок',
+        parameters: [
+          { name: 'page', in: 'query', schema: { type: 'integer' } },
+          { name: 'limit', in: 'query', schema: { type: 'integer' } },
+          { name: 'search', in: 'query', schema: { type: 'string' } },
+          { name: 'status', in: 'query', schema: { type: 'string' } },
+          { name: 'groupId', in: 'query', schema: { type: 'string' } },
+          { name: 'sort', in: 'query', schema: { type: 'string' } }
+        ],
+        responses: {
+          200: okJson({
+            allOf: [
+              { $ref: '#/components/schemas/Pagination' },
+              { type: 'object', properties: { items: { type: 'array', items: { $ref: '#/components/schemas/Link' } } } }
+            ]
+          })
+        }
+      },
+      post: {
+        tags: ['Links'],
+        summary: 'Создание ссылки',
+        requestBody: jsonBody({ $ref: '#/components/schemas/LinkInput' }),
+        responses: { 201: okJson({ $ref: '#/components/schemas/Link' }) }
+      }
+    },
+    '/links/{id}': {
+      get: {
+        tags: ['Links'],
+        summary: 'Ссылка по id',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+        responses: { 200: okJson({ $ref: '#/components/schemas/Link' }) }
+      },
+      put: {
+        tags: ['Links'],
+        summary: 'Обновление ссылки',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+        requestBody: jsonBody({ $ref: '#/components/schemas/LinkInput' }),
+        responses: { 200: okJson({ $ref: '#/components/schemas/Link' }) }
+      },
+      delete: {
+        tags: ['Links'],
+        summary: 'Перемещение в корзину',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+        responses: { 200: okJson({ type: 'object' }) }
+      }
+    },
+    '/links/{id}/activate': {
+      post: {
+        tags: ['Links'],
+        summary: 'Включить ссылку',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+        responses: { 200: okJson({ $ref: '#/components/schemas/Link' }) }
+      }
+    },
+    '/links/{id}/deactivate': {
+      post: {
+        tags: ['Links'],
+        summary: 'Выключить ссылку',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+        responses: { 200: okJson({ $ref: '#/components/schemas/Link' }) }
+      }
+    },
+    '/links/{id}/favorite': {
+      post: {
+        tags: ['Links'],
+        summary: 'Добавить или убрать из избранного',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+        responses: { 200: okJson({ $ref: '#/components/schemas/Link' }) }
+      }
+    },
+    '/links/{id}/restore': {
+      post: {
+        tags: ['Links'],
+        summary: 'Восстановить из корзины',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+        responses: { 200: okJson({ $ref: '#/components/schemas/Link' }) }
+      }
+    },
+    '/links/{id}/qr': {
+      get: {
+        tags: ['Links'],
+        summary: 'QR-код ссылки',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+        responses: { 200: okJson({ type: 'object' }) }
+      }
+    },
+    '/links/{id}/preview': {
+      get: {
+        tags: ['Links'],
+        summary: 'Предпросмотр целевой страницы',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+        responses: { 200: okJson({ type: 'object' }) }
+      }
+    },
+    '/links/trash': {
+      get: {
+        tags: ['Links'],
+        summary: 'Корзина',
+        responses: { 200: okJson({ type: 'array', items: { $ref: '#/components/schemas/Link' } }) }
+      },
+      delete: {
+        tags: ['Links'],
+        summary: 'Очистить корзину',
+        responses: { 200: okJson({ type: 'object' }) }
+      }
+    },
+    '/links/check-alias': {
+      get: {
+        tags: ['Links'],
+        summary: 'Проверка доступности алиаса',
+        parameters: [{ name: 'alias', in: 'query', required: true, schema: { type: 'string' } }],
+        responses: { 200: okJson({ type: 'object' }) }
+      }
+    },
+    '/groups': {
+      get: {
+        tags: ['Groups'],
+        summary: 'Список групп',
+        responses: { 200: okJson({ type: 'array', items: { $ref: '#/components/schemas/Group' } }) }
+      },
+      post: {
+        tags: ['Groups'],
+        summary: 'Создание группы',
+        requestBody: jsonBody({
+          type: 'object',
+          required: ['name'],
+          properties: {
+            name: { type: 'string' },
+            description: { type: 'string' },
+            color: { type: 'string' }
+          }
+        }),
+        responses: { 201: okJson({ $ref: '#/components/schemas/Group' }) }
+      }
+    },
+    '/groups/{id}': {
+      get: {
+        tags: ['Groups'],
+        summary: 'Группа с ссылками',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+        responses: { 200: okJson({ $ref: '#/components/schemas/Group' }) }
+      },
+      put: {
+        tags: ['Groups'],
+        summary: 'Обновление группы',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+        requestBody: jsonBody({
+          type: 'object',
+          properties: {
+            name: { type: 'string' },
+            description: { type: 'string' },
+            color: { type: 'string' }
+          }
+        }),
+        responses: { 200: okJson({ $ref: '#/components/schemas/Group' }) }
+      },
+      delete: {
+        tags: ['Groups'],
+        summary: 'Удаление группы',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+        responses: { 200: okJson({ type: 'object' }) }
+      }
+    },
+    '/analytics/overview': {
+      get: {
+        tags: ['Analytics'],
+        summary: 'Общая аналитика',
+        parameters: [
+          { name: 'period', in: 'query', schema: { type: 'string', enum: ['today', '7d', '30d', '90d', 'all'] } },
+          { name: 'from', in: 'query', schema: { type: 'string', format: 'date' } },
+          { name: 'to', in: 'query', schema: { type: 'string', format: 'date' } }
+        ],
+        responses: { 200: okJson({ type: 'object' }) }
+      }
+    },
+    '/analytics/links/{id}': {
+      get: {
+        tags: ['Analytics'],
+        summary: 'Аналитика ссылки',
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'integer' } },
+          { name: 'period', in: 'query', schema: { type: 'string' } }
+        ],
+        responses: { 200: okJson({ type: 'object' }) }
+      }
+    },
+    '/analytics/links/{id}/clicks': {
+      get: {
+        tags: ['Analytics'],
+        summary: 'Переходы ссылки',
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'integer' } },
+          { name: 'page', in: 'query', schema: { type: 'integer' } },
+          { name: 'limit', in: 'query', schema: { type: 'integer' } }
+        ],
+        responses: {
+          200: okJson({
+            allOf: [
+              { $ref: '#/components/schemas/Pagination' },
+              { type: 'object', properties: { items: { type: 'array', items: { $ref: '#/components/schemas/Click' } } } }
+            ]
+          })
+        }
+      }
+    },
+    '/analytics/links/{id}/export': {
+      get: {
+        tags: ['Analytics'],
+        summary: 'Экспорт переходов в CSV',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+        responses: { 200: { description: 'CSV-файл' } }
+      }
+    },
+    '/analytics/export/links': {
+      get: {
+        tags: ['Analytics'],
+        summary: 'Экспорт ссылок в CSV',
+        responses: { 200: { description: 'CSV-файл' } }
+      }
+    },
+    '/support/tickets': {
+      get: {
+        tags: ['Support'],
+        summary: 'Обращения пользователя',
+        responses: {
+          200: okJson({
+            allOf: [
+              { $ref: '#/components/schemas/Pagination' },
+              { type: 'object', properties: { items: { type: 'array', items: { $ref: '#/components/schemas/SupportTicket' } } } }
+            ]
+          })
+        }
+      },
+      post: {
+        tags: ['Support'],
+        summary: 'Создание обращения',
+        requestBody: jsonBody({
+          type: 'object',
+          required: ['subject', 'message'],
+          properties: {
+            subject: { type: 'string' },
+            message: { type: 'string' },
+            priority: { type: 'string', enum: ['low', 'normal', 'high'] }
+          }
+        }),
+        responses: { 201: okJson({ $ref: '#/components/schemas/SupportTicket' }) }
+      }
+    },
+    '/support/tickets/{id}': {
+      get: {
+        tags: ['Support'],
+        summary: 'Обращение с перепиской',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+        responses: { 200: okJson({ $ref: '#/components/schemas/SupportTicket' }) }
+      },
+      put: {
+        tags: ['Support'],
+        summary: 'Изменение обращения',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+        requestBody: jsonBody({ type: 'object' }),
+        responses: { 200: okJson({ $ref: '#/components/schemas/SupportTicket' }) }
+      },
+      delete: {
+        tags: ['Support'],
+        summary: 'Удаление обращения',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+        responses: { 200: okJson({ type: 'object' }) }
+      }
+    },
+    '/support/tickets/{id}/messages': {
+      get: {
+        tags: ['Support'],
+        summary: 'Сообщения обращения',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+        responses: {
+          200: okJson({
+            allOf: [
+              { $ref: '#/components/schemas/Pagination' },
+              { type: 'object', properties: { items: { type: 'array', items: { $ref: '#/components/schemas/SupportMessage' } } } }
+            ]
+          })
+        }
+      },
+      post: {
+        tags: ['Support'],
+        summary: 'Отправка сообщения',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+        requestBody: jsonBody({
+          type: 'object',
+          required: ['message'],
+          properties: { message: { type: 'string' } }
+        }),
+        responses: { 201: okJson({ $ref: '#/components/schemas/SupportMessage' }) }
+      }
+    },
+    '/support/tickets/{id}/read': {
+      post: {
+        tags: ['Support'],
+        summary: 'Отметить прочитанным',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+        responses: { 200: okJson({ type: 'object' }) }
+      }
+    },
+    '/support/tickets/unread': {
+      get: {
+        tags: ['Support'],
+        summary: 'Счётчик непрочитанных',
+        responses: { 200: okJson({ type: 'object' }) }
+      }
+    },
+    '/notifications': {
+      get: {
+        tags: ['Notifications'],
+        summary: 'Уведомления',
+        responses: {
+          200: okJson({
+            allOf: [
+              { $ref: '#/components/schemas/Pagination' },
+              { type: 'object', properties: { items: { type: 'array', items: { $ref: '#/components/schemas/Notification' } } } }
+            ]
+          })
+        }
+      }
+    },
+    '/notifications/unread-count': {
+      get: {
+        tags: ['Notifications'],
+        summary: 'Непрочитанные уведомления',
+        responses: { 200: okJson({ type: 'object' }) }
+      }
+    },
+    '/notifications/read-all': {
+      post: {
+        tags: ['Notifications'],
+        summary: 'Прочитать все',
+        responses: { 200: okJson({ type: 'object' }) }
+      }
+    },
+    '/notifications/{id}/read': {
+      post: {
+        tags: ['Notifications'],
+        summary: 'Прочитать уведомление',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+        responses: { 200: okJson({ $ref: '#/components/schemas/Notification' }) }
+      }
+    },
+    '/admin/stats': {
+      get: {
+        tags: ['Admin'],
+        summary: 'Статистика сервиса',
+        responses: { 200: okJson({ type: 'object' }) }
+      }
+    },
+    '/admin/users': {
+      get: {
+        tags: ['Admin'],
+        summary: 'Пользователи',
+        responses: {
+          200: okJson({
+            allOf: [
+              { $ref: '#/components/schemas/Pagination' },
+              { type: 'object', properties: { items: { type: 'array', items: { $ref: '#/components/schemas/User' } } } }
+            ]
+          })
+        }
+      },
+      post: {
+        tags: ['Admin'],
+        summary: 'Создание пользователя',
+        requestBody: jsonBody({
+          type: 'object',
+          required: ['email', 'password', 'name'],
+          properties: {
+            email: { type: 'string', format: 'email' },
+            password: { type: 'string' },
+            name: { type: 'string' },
+            role: { type: 'string', enum: ['user', 'admin'] },
+            status: { type: 'string', enum: ['active', 'blocked'] }
+          }
+        }),
+        responses: { 201: okJson({ $ref: '#/components/schemas/User' }) }
+      }
+    },
+    '/admin/users/{id}': {
+      get: {
+        tags: ['Admin'],
+        summary: 'Пользователь',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+        responses: { 200: okJson({ $ref: '#/components/schemas/User' }) }
+      },
+      put: {
+        tags: ['Admin'],
+        summary: 'Изменение пользователя',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+        requestBody: jsonBody({ type: 'object' }),
+        responses: { 200: okJson({ $ref: '#/components/schemas/User' }) }
+      },
+      delete: {
+        tags: ['Admin'],
+        summary: 'Удаление пользователя',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+        responses: { 200: okJson({ type: 'object' }) }
+      }
+    },
+    '/admin/users/{id}/block': {
+      post: {
+        tags: ['Admin'],
+        summary: 'Блокировка пользователя',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+        responses: { 200: okJson({ $ref: '#/components/schemas/User' }) }
+      }
+    },
+    '/admin/users/{id}/unblock': {
+      post: {
+        tags: ['Admin'],
+        summary: 'Разблокировка пользователя',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+        responses: { 200: okJson({ $ref: '#/components/schemas/User' }) }
+      }
+    },
+    '/admin/tickets': {
+      get: {
+        tags: ['Admin'],
+        summary: 'Все обращения',
+        responses: {
+          200: okJson({
+            allOf: [
+              { $ref: '#/components/schemas/Pagination' },
+              { type: 'object', properties: { items: { type: 'array', items: { $ref: '#/components/schemas/SupportTicket' } } } }
+            ]
+          })
+        }
+      }
+    },
+    '/admin/tickets/{id}': {
+      get: {
+        tags: ['Admin'],
+        summary: 'Обращение',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+        responses: { 200: okJson({ $ref: '#/components/schemas/SupportTicket' }) }
+      },
+      put: {
+        tags: ['Admin'],
+        summary: 'Изменение обращения',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+        requestBody: jsonBody({ type: 'object' }),
+        responses: { 200: okJson({ $ref: '#/components/schemas/SupportTicket' }) }
+      }
+    },
+    '/admin/tickets/{id}/messages': {
+      post: {
+        tags: ['Admin'],
+        summary: 'Ответ администратора',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }],
+        requestBody: jsonBody({
+          type: 'object',
+          required: ['message'],
+          properties: { message: { type: 'string' } }
+        }),
+        responses: { 201: okJson({ $ref: '#/components/schemas/SupportMessage' }) }
+      }
+    },
+    '/public/links': {
+      post: {
+        tags: ['Public'],
+        summary: 'Создание ссылки без регистрации',
+        security: [],
+        requestBody: jsonBody({ $ref: '#/components/schemas/LinkInput' }),
+        responses: {
+          201: okJson({
+            type: 'object',
+            properties: {
+              link: { $ref: '#/components/schemas/Link' },
+              manageToken: { type: 'string' }
+            }
+          })
+        }
+      }
+    },
+    '/public/links/{token}': {
+      get: {
+        tags: ['Public'],
+        summary: 'Гостевая ссылка по токену управления',
+        security: [],
+        parameters: [{ name: 'token', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { 200: okJson({ $ref: '#/components/schemas/Link' }) }
+      },
+      delete: {
+        tags: ['Public'],
+        summary: 'Удаление гостевой ссылки',
+        security: [],
+        parameters: [{ name: 'token', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { 200: okJson({ type: 'object' }) }
+      }
+    },
+    '/public/links/{token}/qr': {
+      get: {
+        tags: ['Public'],
+        summary: 'QR-код гостевой ссылки',
+        security: [],
+        parameters: [{ name: 'token', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { 200: okJson({ type: 'object' }) }
+      }
+    },
+    '/public/stats': {
+      get: {
+        tags: ['Public'],
+        summary: 'Публичная статистика сервиса',
+        security: [],
+        responses: { 200: okJson({ type: 'object' }) }
+      }
+    },
+    '/public/resolve/{shortCode}': {
+      get: {
+        tags: ['Public'],
+        summary: 'Информация о коротком коде',
+        security: [],
+        parameters: [{ name: 'shortCode', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { 200: okJson({ type: 'object' }) }
+      }
+    },
+    '/public/check-alias': {
+      get: {
+        tags: ['Public'],
+        summary: 'Проверка алиаса',
+        security: [],
+        parameters: [{ name: 'alias', in: 'query', required: true, schema: { type: 'string' } }],
+        responses: { 200: okJson({ type: 'object' }) }
+      }
+    },
+    '/{shortCode}': {
+      get: {
+        tags: ['Redirect'],
+        summary: 'Переход по короткой ссылке',
+        security: [],
+        parameters: [{ name: 'shortCode', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: {
+          302: { description: 'Редирект на целевой адрес' },
+          200: { description: 'HTML-форма ввода пароля' },
+          404: { description: 'HTML-страница: ссылка не найдена' },
+          410: { description: 'HTML-страница: ссылка недоступна' }
+        }
+      }
+    },
+    '/{shortCode}/verify': {
+      post: {
+        tags: ['Redirect'],
+        summary: 'Проверка пароля ссылки',
+        security: [],
+        parameters: [{ name: 'shortCode', in: 'path', required: true, schema: { type: 'string' } }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/x-www-form-urlencoded': {
+              schema: { type: 'object', required: ['password'], properties: { password: { type: 'string' } } }
+            }
+          }
+        },
+        responses: {
+          302: { description: 'Редирект на целевой адрес' },
+          401: { description: 'Неверный пароль' }
+        }
+      }
+    },
+    '/{shortCode}/qr': {
+      get: {
+        tags: ['Redirect'],
+        summary: 'PNG QR-код короткой ссылки',
+        security: [],
+        parameters: [{ name: 'shortCode', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { 200: { description: 'PNG-изображение' }, 404: errorResponse('Ссылка не найдена') }
+      }
+    }
+  }
 };
-
-const swaggerSpec = swaggerJsdoc(options);
-module.exports = swaggerSpec;
