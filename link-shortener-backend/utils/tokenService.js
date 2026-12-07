@@ -2,12 +2,14 @@
 
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
+const config = require('../config/env');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
-const JWT_REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || `${JWT_SECRET}-refresh`;
-const ACCESS_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '1h';
-const REFRESH_EXPIRES_IN = process.env.JWT_REFRESH_EXPIRES_IN || '7d';
-const BCRYPT_ROUNDS = Number(process.env.BCRYPT_ROUNDS) || 10;
+const JWT_SECRET = config.jwt.accessSecret;
+const JWT_REFRESH_SECRET = config.jwt.refreshSecret;
+const ACCESS_EXPIRES_IN = config.jwt.accessExpiresIn;
+const REFRESH_EXPIRES_IN = config.jwt.refreshExpiresIn;
+const BCRYPT_ROUNDS = config.jwt.bcryptRounds;
+const RESET_EXPIRES_IN = `${config.passwordReset.expiresMinutes}m`;
 
 const secretFromEnv = Boolean(process.env.JWT_SECRET);
 
@@ -31,6 +33,27 @@ const issueTokenPair = (user) => {
 
 const hashToken = (token) => crypto.createHash('sha256').update(token).digest('hex');
 
+const passwordFingerprint = (passwordHash) => hashToken(passwordHash || '').slice(0, 24);
+
+const signResetToken = (user) => jwt.sign(
+  {
+    id: user.id,
+    purpose: 'password-reset',
+    pwd: passwordFingerprint(user.passwordHash),
+    jti: crypto.randomUUID()
+  },
+  JWT_SECRET,
+  { expiresIn: RESET_EXPIRES_IN }
+);
+
+const verifyResetToken = (token) => {
+  const decoded = jwt.verify(token, JWT_SECRET);
+  if (decoded.purpose !== 'password-reset') {
+    throw new Error('Недействительный токен сброса пароля');
+  }
+  return decoded;
+};
+
 const verifyAccessToken = (token) => jwt.verify(token, JWT_SECRET);
 const verifyRefreshToken = (token) => jwt.verify(token, JWT_REFRESH_SECRET);
 
@@ -53,11 +76,15 @@ module.exports = {
   ACCESS_EXPIRES_IN,
   REFRESH_EXPIRES_IN,
   BCRYPT_ROUNDS,
+  RESET_EXPIRES_IN,
   secretFromEnv,
   signAccessToken,
   signRefreshToken,
   issueTokenPair,
   hashToken,
+  passwordFingerprint,
+  signResetToken,
+  verifyResetToken,
   verifyAccessToken,
   verifyRefreshToken,
   extractBearerToken

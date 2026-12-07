@@ -18,11 +18,18 @@ module.exports = (sequelize, DataTypes) => {
     description: {
       type: DataTypes.TEXT,
       defaultValue: ''
+    },
+    color: {
+      type: DataTypes.STRING(20),
+      allowNull: true
     }
   }, {
     tableName: 'groups',
     timestamps: true,
-    underscored: true
+    underscored: true,
+    indexes: [
+      { fields: ['user_id'] }
+    ]
   });
 
   Group.associate = (models) => {

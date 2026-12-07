@@ -1,186 +1,226 @@
 'use strict';
 
-const crypto = require('crypto');
 const { verifyAccessToken } = require('../utils/tokenService');
+const { User } = require('../models');
+const supportService = require('../modules/support/support.service');
+const { messageSchema } = require('../modules/support/support.validation');
 
-const HISTORY_LIMIT = 50;
-const MAX_TEXT_LENGTH = 1000;
+const MAX_MESSAGE_LENGTH = 5000;
 const RATE_WINDOW_MS = 1000;
-const RATE_MAX = 15;
-const LINK_ROOM_RE = /^link:[A-Za-z0-9_-]{1,64}$/;
+const RATE_MAX = 12;
 
-const history = new Map();
-const online = new Map();
+const onlineUsers = new Map();
 const rate = new Map();
 
-const normalizeRoom = (value) => {
-  if (value === 'general') return value;
-  if (typeof value === 'string' && LINK_ROOM_RE.test(value)) return value;
+const ticketRoom = (ticketId) => `ticket:${ticketId}`;
+const userRoom = (userId) => `user:${userId}`;
+
+const extractToken = (socket) => {
+  const auth = socket.handshake.auth || {};
+  const header = socket.handshake.headers.authorization || '';
+  if (auth.token) return auth.token;
+  if (typeof header === 'string') return header.replace(/^Bearer\s+/i, '');
   return null;
 };
 
-const displayName = (socket) =>
-  socket.data.name || socket.data.user?.email || `Гость ${socket.id.slice(0, 4)}`;
+const socketAuth = async (socket, next) => {
+  const token = extractToken(socket);
+  if (!token) return next(new Error('auth_required'));
 
-const actor = (socket) => ({
-  id: socket.data.user?.id || socket.id,
-  name: displayName(socket),
-  socketId: socket.id,
-});
+  let payload;
+  try {
+    payload = verifyAccessToken(token);
+  } catch (error) {
+    return next(new Error('invalid_token'));
+  }
+  if (payload.type !== 'access') return next(new Error('invalid_token'));
 
-const identity = (socket) => ({
-  socketId: socket.id,
-  userId: socket.data.user ? socket.data.user.id : null,
-  name: displayName(socket),
-  guest: Boolean(socket.data.guest),
-});
-
-const pushHistory = (room, message) => {
-  const list = history.get(room) || [];
-  list.push(message);
-  if (list.length > HISTORY_LIMIT) list.splice(0, list.length - HISTORY_LIMIT);
-  history.set(room, list);
+  try {
+    const user = await User.findByPk(payload.id);
+    if (!user) return next(new Error('auth_required'));
+    if (user.status === 'blocked') return next(new Error('account_blocked'));
+    socket.data.user = user;
+    socket.data.userId = user.id;
+    socket.data.isAdmin = user.role === 'admin';
+    return next();
+  } catch (error) {
+    return next(new Error('auth_required'));
+  }
 };
 
 const rateAllowed = (socket) => {
   const now = Date.now();
-  const times = (rate.get(socket.id) || []).filter((time) => now - time < RATE_WINDOW_MS);
-  if (times.length >= RATE_MAX) {
-    rate.set(socket.id, times);
+  const attempts = (rate.get(socket.id) || []).filter((time) => now - time < RATE_WINDOW_MS);
+  if (attempts.length >= RATE_MAX) {
+    rate.set(socket.id, attempts);
     return false;
   }
-  times.push(now);
-  rate.set(socket.id, times);
+  attempts.push(now);
+  rate.set(socket.id, attempts);
   return true;
 };
 
-const emitPresence = (io) => {
-  const users = Array.from(online.values());
-  io.emit('presence:update', { total: users.length, users, at: Date.now() });
+const parseTicketId = (value) => {
+  const id = Number(value);
+  return Number.isInteger(id) && id > 0 ? id : null;
 };
 
-const socketAuth = (socket, next) => {
-  const auth = socket.handshake.auth || {};
-  const header = socket.handshake.headers.authorization || '';
-  const token = auth.token || (typeof header === 'string' ? header.replace(/^Bearer\s+/i, '') : '');
-  const customName = typeof auth.name === 'string' ? auth.name.trim().slice(0, 30) : '';
+const reply = (ack, payload) => {
+  if (typeof ack === 'function') ack(payload);
+};
 
-  if (token) {
-    try {
-      const payload = verifyAccessToken(token);
-      if (payload.type !== 'access') throw new Error('wrong token type');
-      socket.data.user = { id: payload.id, email: payload.email, role: payload.role };
-      socket.data.name = customName || payload.email || `User ${payload.id}`;
-    } catch (err) {
-      return next(new Error('invalid_token'));
-    }
-  } else {
-    socket.data.guest = true;
-    socket.data.name = customName || `Гость ${socket.id.slice(0, 4)}`;
+const addOnline = (userId, socketId) => {
+  const sockets = onlineUsers.get(userId) || new Set();
+  sockets.add(socketId);
+  onlineUsers.set(userId, sockets);
+};
+
+const removeOnline = (userId, socketId) => {
+  const sockets = onlineUsers.get(userId);
+  if (!sockets) return;
+  sockets.delete(socketId);
+  if (!sockets.size) onlineUsers.delete(userId);
+};
+
+const emitPresence = (io) => {
+  io.to('admins').emit('support:presence', {
+    userIds: Array.from(onlineUsers.keys()),
+    at: Date.now()
+  });
+};
+
+const sendUnread = async (socket) => {
+  try {
+    const counts = await supportService.unreadCounts(socket.data.user);
+    socket.emit('support:unread', counts);
+  } catch (error) {
+    socket.emit('support:unread', { unread: 0 });
   }
-  return next();
 };
 
 const registerSockets = (io) => {
   io.use(socketAuth);
 
   io.on('connection', (socket) => {
-    online.set(socket.id, identity(socket));
-    emitPresence(io);
-    socket.emit('system', { text: `Вы подключены как ${displayName(socket)}`, at: Date.now() });
-    console.log(`Socket connected: ${socket.id} (${displayName(socket)})`);
+    const { user, userId, isAdmin } = socket.data;
 
-    const leaveRoom = (room, notify) => {
-      if (!room || !socket.rooms.has(room)) return;
-      socket.leave(room);
-      if (notify) {
-        io.to(room).emit('system', { text: `${displayName(socket)} покинул комнату`, at: Date.now() });
-      }
-    };
+    addOnline(userId, socket.id);
+    socket.join(userRoom(userId));
+    if (isAdmin) socket.join('admins');
 
-    socket.on('room:join', (payload = {}, ack) => {
-      const room = normalizeRoom(payload && payload.room);
-      if (!room) {
-        if (typeof ack === 'function') ack({ ok: false, error: 'Некорректная комната' });
+    sendUnread(socket);
+    if (isAdmin) emitPresence(io);
+
+    socket.emit('support:ready', {
+      userId,
+      role: user.role,
+      at: Date.now()
+    });
+
+    socket.on('support:join', async (payload = {}, ack) => {
+      const ticketId = parseTicketId(payload.ticketId);
+      if (!ticketId) {
+        reply(ack, { ok: false, error: 'Некорректное обращение' });
         return;
       }
-      if (socket.data.room && socket.data.room !== room) leaveRoom(socket.data.room, true);
-      socket.join(room);
-      socket.data.room = room;
-      io.to(room).emit('system', { text: `${displayName(socket)} вошёл в комнату`, at: Date.now() });
-      if (typeof ack === 'function') ack({ ok: true, room, history: history.get(room) || [] });
-      emitPresence(io);
+      try {
+        const ticket = await supportService.findTicket(ticketId);
+        supportService.assertAccess(ticket, user);
+        await socket.join(ticketRoom(ticket.id));
+        reply(ack, { ok: true, ticketId: ticket.id, status: ticket.status });
+      } catch (error) {
+        reply(ack, { ok: false, error: error.message || 'Нет доступа к обращению' });
+      }
     });
 
-    socket.on('room:leave', (payload = {}, ack) => {
-      const room = normalizeRoom(payload && payload.room) || socket.data.room;
-      leaveRoom(room, true);
-      if (room === socket.data.room) socket.data.room = null;
-      if (typeof ack === 'function') ack({ ok: true });
-      emitPresence(io);
+    socket.on('support:leave', async (payload = {}, ack) => {
+      const ticketId = parseTicketId(payload.ticketId);
+      if (ticketId) {
+        await socket.leave(ticketRoom(ticketId));
+      }
+      reply(ack, { ok: true });
     });
 
-    socket.on('message:send', (payload = {}, ack) => {
-      const room = normalizeRoom(payload && payload.room) || socket.data.room || 'general';
-      const text = typeof payload.text === 'string' ? payload.text.trim() : '';
-      if (!socket.rooms.has(room)) return ack && ack({ ok: false, error: 'Сначала войдите в комнату' });
-      if (!text) return ack && ack({ ok: false, error: 'Пустое сообщение' });
-      if (text.length > MAX_TEXT_LENGTH) return ack && ack({ ok: false, error: 'Слишком длинное сообщение' });
-      if (!rateAllowed(socket)) return ack && ack({ ok: false, error: 'Слишком много сообщений' });
+    socket.on('support:send', async (payload = {}, ack) => {
+      const ticketId = parseTicketId(payload.ticketId);
+      const message = typeof payload.message === 'string' ? payload.message.trim() : '';
+      const attachments = Array.isArray(payload.attachments) ? payload.attachments : [];
 
-      const message = { id: crypto.randomUUID(), room, ...actor(socket), text, at: Date.now() };
-      pushHistory(room, message);
-      io.to(room).emit('message:new', message);
-      if (typeof ack === 'function') ack({ ok: true, message });
-      return undefined;
+      if (!ticketId) {
+        reply(ack, { ok: false, error: 'Некорректное обращение' });
+        return;
+      }
+      const parsed = messageSchema.safeParse({ message, attachments });
+      if (!parsed.success) {
+        reply(ack, { ok: false, error: parsed.error.issues[0]?.message || 'Некорректное сообщение' });
+        return;
+      }
+      if (message.length > MAX_MESSAGE_LENGTH) {
+        reply(ack, { ok: false, error: 'Сообщение слишком длинное' });
+        return;
+      }
+      if (!rateAllowed(socket)) {
+        reply(ack, { ok: false, error: 'Слишком много сообщений. Подождите немного.' });
+        return;
+      }
+
+      try {
+        const created = await supportService.addMessage(
+          user,
+          ticketId,
+          parsed.data.message || '',
+          parsed.data.attachments || []
+        );
+        reply(ack, { ok: true, message: created });
+      } catch (error) {
+        reply(ack, { ok: false, error: error.message || 'Не удалось отправить сообщение' });
+      }
     });
 
-    socket.on('typing', (payload = {}, ack) => {
-      const room = normalizeRoom(payload && payload.room) || socket.data.room || 'general';
-      socket.to(room).emit('typing:update', {
-        room,
-        ...actor(socket),
-        isTyping: Boolean(payload.isTyping),
+    socket.on('support:typing', (payload = {}, ack) => {
+      const ticketId = parseTicketId(payload.ticketId);
+      if (!ticketId || !socket.rooms.has(ticketRoom(ticketId))) {
+        reply(ack, { ok: false, error: 'Вы не в обращении' });
+        return;
+      }
+      socket.to(ticketRoom(ticketId)).emit('support:typing', {
+        ticketId,
+        userId,
+        name: user.name,
+        role: user.role,
+        isTyping: Boolean(payload.isTyping)
       });
-      if (typeof ack === 'function') ack({ ok: true });
+      reply(ack, { ok: true });
     });
 
-    socket.on('private:send', (payload = {}, ack) => {
-      const to = payload && payload.to;
-      const text = typeof payload.text === 'string' ? payload.text.trim() : '';
-      const target = typeof to === 'string' ? io.sockets.sockets.get(to) : null;
-      if (!target) return ack && ack({ ok: false, error: 'Получатель не в сети' });
-      if (!text) return ack && ack({ ok: false, error: 'Пустое сообщение' });
-      if (text.length > MAX_TEXT_LENGTH) return ack && ack({ ok: false, error: 'Слишком длинное сообщение' });
-      if (!rateAllowed(socket)) return ack && ack({ ok: false, error: 'Слишком много сообщений' });
-
-      const message = {
-        id: crypto.randomUUID(),
-        to: target.id,
-        ...actor(socket),
-        text,
-        at: Date.now(),
-        private: true,
-      };
-      target.emit('private:message', message);
-      socket.emit('private:message', message);
-      if (typeof ack === 'function') ack({ ok: true, message });
-      return undefined;
+    socket.on('support:read', async (payload = {}, ack) => {
+      const ticketId = parseTicketId(payload.ticketId);
+      if (!ticketId) {
+        reply(ack, { ok: false, error: 'Некорректное обращение' });
+        return;
+      }
+      try {
+        const result = await supportService.markRead(user, ticketId);
+        await sendUnread(socket);
+        reply(ack, { ok: true, result });
+      } catch (error) {
+        reply(ack, { ok: false, error: error.message || 'Не удалось отметить прочитанным' });
+      }
     });
 
-    socket.on('disconnecting', () => {
-      socket.rooms.forEach((room) => {
-        if (room !== socket.id) {
-          io.to(room).emit('system', { text: `${displayName(socket)} отключился`, at: Date.now() });
-        }
-      });
+    socket.on('support:unread:get', async (payload, ack) => {
+      const callback = typeof payload === 'function' ? payload : ack;
+      try {
+        reply(callback, { ok: true, ...(await supportService.unreadCounts(user)) });
+      } catch (error) {
+        reply(callback, { ok: false, error: 'Не удалось получить счётчик' });
+      }
     });
 
-    socket.on('disconnect', (reason) => {
-      online.delete(socket.id);
+    socket.on('disconnect', () => {
       rate.delete(socket.id);
-      emitPresence(io);
-      console.log(`Socket disconnected: ${socket.id} (${reason})`);
+      removeOnline(userId, socket.id);
+      if (isAdmin) emitPresence(io);
     });
   });
 };

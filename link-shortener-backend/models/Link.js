@@ -9,7 +9,11 @@ module.exports = (sequelize, DataTypes) => {
     },
     userId: {
       type: DataTypes.INTEGER,
-      allowNull: false
+      allowNull: true
+    },
+    title: {
+      type: DataTypes.STRING(255),
+      allowNull: true
     },
     originalUrl: {
       type: DataTypes.TEXT,
@@ -29,11 +33,11 @@ module.exports = (sequelize, DataTypes) => {
       type: DataTypes.BIGINT,
       allowNull: true,
       get() {
-        const v = this.getDataValue('expiresAt');
-        return v === null || v === undefined ? null : Number(v);
+        const value = this.getDataValue('expiresAt');
+        return value === null || value === undefined ? null : Number(value);
       }
     },
-    password: {
+    passwordHash: {
       type: DataTypes.STRING,
       allowNull: true
     },
@@ -44,6 +48,11 @@ module.exports = (sequelize, DataTypes) => {
     utmParams: {
       type: DataTypes.JSONB,
       allowNull: true
+    },
+    tags: {
+      type: DataTypes.JSONB,
+      allowNull: false,
+      defaultValue: []
     },
     clicks: {
       type: DataTypes.INTEGER,
@@ -57,13 +66,37 @@ module.exports = (sequelize, DataTypes) => {
       type: DataTypes.BOOLEAN,
       defaultValue: true
     },
+    isFavorite: {
+      type: DataTypes.BOOLEAN,
+      defaultValue: false
+    },
+    guestToken: {
+      type: DataTypes.STRING(64),
+      allowNull: true
+    },
+    lastAccessedAt: {
+      type: DataTypes.BIGINT,
+      allowNull: true,
+      get() {
+        const value = this.getDataValue('lastAccessedAt');
+        return value === null || value === undefined ? null : Number(value);
+      }
+    },
+    limitNotifiedAt: {
+      type: DataTypes.BIGINT,
+      allowNull: true,
+      get() {
+        const value = this.getDataValue('limitNotifiedAt');
+        return value === null || value === undefined ? null : Number(value);
+      }
+    },
     deletedAt: {
       type: DataTypes.BIGINT,
       allowNull: true,
       field: 'deleted_at',
       get() {
-        const v = this.getDataValue('deletedAt');
-        return v === null || v === undefined ? null : Number(v);
+        const value = this.getDataValue('deletedAt');
+        return value === null || value === undefined ? null : Number(value);
       }
     }
   }, {
@@ -73,14 +106,17 @@ module.exports = (sequelize, DataTypes) => {
     indexes: [
       { fields: ['user_id'] },
       { fields: ['short_code'], unique: true },
-      { fields: ['group_id'] }
+      { fields: ['group_id'] },
+      { fields: ['deleted_at'] },
+      { fields: ['created_at'] }
     ]
   });
 
   Link.associate = (models) => {
     Link.belongsTo(models.User, { foreignKey: 'userId', as: 'user' });
     Link.belongsTo(models.Group, { foreignKey: 'groupId', as: 'group' });
-    Link.hasMany(models.Click, { foreignKey: 'linkId', as: 'clicks_data' });
+    Link.hasMany(models.Click, { foreignKey: 'linkId', as: 'clicksData' });
+    Link.hasMany(models.LinkHistory, { foreignKey: 'linkId', as: 'history' });
   };
 
   return Link;

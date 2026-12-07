@@ -21,6 +21,9 @@ module.exports = {
         updated_at: new Date()
       }
     ], {});
+    await queryInterface.sequelize.query(
+      "SELECT setval(pg_get_serial_sequence('groups', 'id'), COALESCE((SELECT MAX(id) FROM groups), 1), (SELECT COUNT(*) > 0 FROM groups))"
+    );
   },
 
   async down(queryInterface) {
