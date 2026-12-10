@@ -6,7 +6,18 @@ import {
   saveTokens,
 } from '../utils/authStorage'
 
-const baseURL = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
+const explicitApiUrl = import.meta.env.VITE_API_URL
+const socketUrl = import.meta.env.VITE_SOCKET_URL
+const apiBase = import.meta.env.VITE_API_BASE
+
+// В production VITE_API_URL может быть не задан, но VITE_SOCKET_URL
+// уже указывает на backend. Используем его как запасной вариант.
+const fallbackOrigin = socketUrl || apiBase
+const fallbackApiUrl = fallbackOrigin
+  ? `${fallbackOrigin.replace(/\/+$/, '').replace(/\/api$/, '')}/api`
+  : 'http://localhost:3000/api'
+
+const baseURL = explicitApiUrl || fallbackApiUrl
 
 const api = axios.create({ baseURL, timeout: 25000 })
 
